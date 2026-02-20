@@ -162,17 +162,35 @@ impl ParserError {
 }
 
 
+enum LexerState {
+    Variable,   
+    Number,
+    String,
+    Unknown,
+}
+
+
 pub struct Parser {
     ast: Vec<ASTNode>, 
-    
-    /* save state etc */
+    buffer: String,
+    expr_stack: Vec<usize>,
+    state: LexerState,
+    expr_id: usize,
+    root_id: usize,
 }
 
 
 
 impl Parser {
     pub fn new() -> Parser {
-        return Parser { ast: Vec::new() }
+        return Parser { 
+            ast: Vec::new(), 
+            buffer: String::new(),
+            expr_stack: Vec::new(),
+            state: LexerState::Unknown,
+            expr_id: 0,
+            root_id: 0,
+        }
     }
 
     fn create_node_integer(&mut self, i: i64) -> usize {
@@ -222,30 +240,21 @@ impl Parser {
         let child: &mut ASTNode = &mut self.ast[child_id]; 
         child.set_parent(expr_id);
     }
+
+    pub fn ast_init(&mut self) {
+        self.ast.reserve(64);
+        self.root_id = self.create_node_expr(); 
+        self.expr_id = self.create_node_expr();
+    }
     
     /* invalidates the parser after the AST return */
     pub fn parse(mut self, buffer: &str) -> Result<Vec<ASTNode>, ParserError> {
-        self.ast.reserve(64);
-        
-        let root_id: usize = self.create_node_expr(); 
-        
         let mut i: usize = 0;
         let len: usize = buffer.len(); 
         let chars: Vec<char> = buffer.chars().collect();
 
-        enum LexerState {
-            Variable,   
-            Number,
-            String,
-            Unknown,
-        }
-        
-        let mut expr_id: usize = self.create_node_expr(); 
-        let mut expr_stack: Vec<usize> = Vec::new(); 
-        let mut state: LexerState = LexerState::Variable; 
-
         while (i < len) {
-            match state {
+            match (self.state) {
                 LexerState::Unknown => {
                     while (i < len) {
                         let ch: char = chars[i]; 
@@ -256,81 +265,81 @@ impl Parser {
                             }
 
                             'a'..='z' | 'A'..='Z' => {
-                                state = LexerState::Variable;
+                                self.state = LexerState::Variable;
                                 break;
                             }
 
                             '0'..='9' => {
-                                state = LexerState::Number; 
+                                self.state = LexerState::Number; 
                                 break;
                             }
 
                             '\'' | '\"' => {
-                                state = LexerState::String; 
+                                self.state = LexerState::String; 
                                 break;
                             }
 
                             '+' => {
                                 let op_id = self.create_node_operator(OpCode::ADD);
-                                self.add_to_expr(expr_id, op_id);
+                                self.add_to_expr(self.expr_id, op_id);
                                 i += 1;
                                 break;
                             }
                             
                             '-' => {
                                 let op_id = self.create_node_operator(OpCode::SUB);
-                                self.add_to_expr(expr_id, op_id);
+                                self.add_to_expr(self.expr_id, op_id);
                                 i += 1;
                                 break;
                             }
                             
                             '=' => {
                                 let op_id = self.create_node_operator(OpCode::EQ);
-                                self.add_to_expr(expr_id, op_id);
+                                self.add_to_expr(self.expr_id, op_id);
                                 i += 1;
                                 break;
                             }
 
                             '*' => {
                                 let op_id = self.create_node_operator(OpCode::MULT);
-                                self.add_to_expr(expr_id, op_id);
+                                self.add_to_expr(self.expr_id, op_id);
                                 i += 1;
                                 break;
                             }
 
                             '/' => {
                                 let op_id = self.create_node_operator(OpCode::DIV);
-                                self.add_to_expr(expr_id, op_id);
+                                self.add_to_expr(self.expr_id, op_id);
                                 i += 1;
                                 break;
                             }
 
                             '(' => {
-                                expr_stack.push(expr_id);
-                                expr_id = self.create_node_expr(); 
+                                self.expr_stack.push(self.expr_id);
+                                self.expr_id = self.create_node_expr(); 
                                 i += 1;
                             }
 
                             ')' => {
-                                if (expr_stack.is_empty()) {
+                                if (self.expr_stack.is_empty()) {
                                     panic!("Error: unmatched bracket\n");
                                 }
 
-                                let prev_id = *expr_stack.last().unwrap(); 
-                                self.add_to_expr(prev_id, expr_id);
-                                expr_id = prev_id; 
+                                let prev_id = *self.expr_stack.last().unwrap(); 
+                                self.add_to_expr(prev_id, self.expr_id);
+                                self.expr_id = prev_id; 
 
-                                expr_stack.pop(); 
+                                self.expr_stack.pop(); 
                                 i += 1;
                             }
 
                             ';' => {
-                                if (!expr_stack.is_empty()) {
+                                if (!self.expr_stack.is_empty()) {
                                     panic!("unresolved nested expressions");
                                 }
 
-                                self.add_to_expr(root_id, expr_id);
-                                expr_id = self.create_node_expr(); 
+                                self.add_to_expr(self.root_id, self.expr_id);
+                                self.expr_id = self.create_node_expr(); 
                                 i += 1;
                                 break;
                             }
@@ -341,110 +350,112 @@ impl Parser {
                 }
 
                 LexerState::Variable => {
-                    let mut var_name: String = String::new();
                     while (i < len) {
                         let ch: char = chars[i]; 
                         match ch {
                             ';' => {
-                                if (!var_name.is_empty()) {
-                                    let var_id = self.create_node_var(var_name);
-                                    self.add_to_expr(expr_id, var_id);
+                                if (!self.buffer.is_empty()) {
+                                    let buf_clone = self.buffer.clone();
+                                    let var_id = self.create_node_var(buf_clone);
+                                    self.add_to_expr(self.expr_id, var_id);
+                                    self.buffer.clear();
                                 }
 
-                                if (!expr_stack.is_empty()) {
+                                if (!self.expr_stack.is_empty()) {
                                     panic!("unresolved nested expressions");
                                 }
 
-                                self.add_to_expr(root_id, expr_id);
-                                expr_id = self.create_node_expr(); 
+                                self.add_to_expr(self.root_id, self.expr_id);
+                                self.expr_id = self.create_node_expr(); 
 
-                                state = LexerState::Unknown; 
+                                self.state = LexerState::Unknown; 
                                 i += 1;
                                 break;
                             }
                             /* terminate expression, will map to a simple print out */
                             ' ' | '\t' | '\n' =>  {
-                                if (!var_name.is_empty()) {
-                                    let var_id = self.create_node_var(var_name);
-                                    self.add_to_expr(expr_id, var_id);
+                                if (!self.buffer.is_empty()) {
+                                    let buf_clone: String = self.buffer.clone(); 
+                                    let var_id = self.create_node_var(buf_clone);
+                                    self.add_to_expr(self.expr_id, var_id);
+                                    self.buffer.clear();
                                 }
 
-                                state = LexerState::Unknown; 
+                                self.state = LexerState::Unknown; 
                                 i += 1;
                                 break;
                             } 
                             
                             /* end state, create an operator, reset */
                             '+' | '-' | '=' | '*' | '/' => {
-                                if (!var_name.is_empty()) {
-                                    let var_id = self.create_node_var(var_name);
-                                    self.add_to_expr(expr_id, var_id);
+                                if (!self.buffer.is_empty()) {
+                                    let buf_clone: String = self.buffer.clone(); 
+                                    let var_id = self.create_node_var(buf_clone);
+                                    self.add_to_expr(self.expr_id, var_id);
+                                    self.buffer.clear();
                                 }
 
                                 /* no advance, keep creation logic at one point */
-                                state = LexerState::Unknown; 
+                                self.state = LexerState::Unknown; 
                                 break;
                             }
-                             _ =>  { var_name.push(ch); i += 1; } 
+                             _ =>  { self.buffer.push(ch); i += 1; } 
                         }
                     }
                 }
 
                 LexerState::Number => {
-                    let mut number: String = String::new();
                     while (i < len) {
                         let ch: char = chars[i]; 
                         match ch {
                             ';' => {
-                                if (!number.is_empty()) {
-                                    let num_id = self.create_node_var(number.parse().unwrap());
-                                    self.add_to_expr(expr_id, num_id);
+                                if (!self.buffer.is_empty()) {
+                                    let num_id = self.create_node_integer(self.buffer.parse().unwrap());
+                                    self.add_to_expr(self.expr_id, num_id);
+                                    self.buffer.clear();
                                 }
 
-                                if (!expr_stack.is_empty()) {
+                                if (!self.expr_stack.is_empty()) {
                                     panic!("unresolved nested expressions");
                                 }
 
-                                self.add_to_expr(root_id, expr_id);
-                                expr_id = self.create_node_expr(); 
+                                self.add_to_expr(self.root_id, self.expr_id);
+                                self.expr_id = self.create_node_expr(); 
 
                                 i += 1;
-                                state = LexerState::Unknown; 
+                                self.state = LexerState::Unknown; 
                                 break;
                             }
 
                             ' ' | '\t' | '\n' =>  {
-                                if (!number.is_empty()) {
-                                    let num_id = self.create_node_var(number.parse().unwrap());
-                                    self.add_to_expr(expr_id, num_id);
+                                if (!self.buffer.is_empty()) {
+                                    let num_id = self.create_node_integer(self.buffer.parse().unwrap());
+                                    self.add_to_expr(self.expr_id, num_id);
+                                    self.buffer.clear();
                                 }
                                 i += 1;
-                                state = LexerState::Unknown; 
+                                self.state = LexerState::Unknown; 
                                 break;
                             } 
                             
                             /* end state, create an operator, reset */
-                            '+' | '-' | '=' | '*' | '/' => {
-                                if (!number.is_empty()) {
-                                    let num_id = self.create_node_var(number.parse().unwrap());
-                                    self.add_to_expr(expr_id, num_id);
+                            '+' | '-' | '=' | '*' | '/' | '(' | ')' => {
+                                if (!self.buffer.is_empty()) {
+                                    let num_id = self.create_node_integer(self.buffer.parse().unwrap());
+                                    self.add_to_expr(self.expr_id, num_id);
+                                    self.buffer.clear();
                                 }
 
                                 /* no advance, keep creation logic at one point */
-                                state = LexerState::Unknown; 
+                                self.state = LexerState::Unknown; 
                                 break;
                             }
                             
-                            '.' => { number.push(ch); i += 1; } /* node that gets added is float */
-                            '0'..='9' => { number.push(ch); i += 1; }
-                            _ => {
-                                if (!number.is_empty()) {
-                                    println!("Number: {}", number); 
-                                }
+                            '.' => { self.buffer.push(ch); i += 1; } /* node that gets added is float */
+                            '0'..='9' => { self.buffer.push(ch); i += 1; }
 
-                                /* no advance, keep creation logic at one point */
-                                state = LexerState::Unknown; 
-                                break;
+                            _ => {
+                                panic!("Error: invalid syntax for numerical definition\n");
                             }
                         }
                     }
@@ -465,7 +476,8 @@ mod tests {
 
     #[test]
     fn test_single_integer() {
-        let parser = Parser::new();
+        let mut parser = Parser::new();
+        parser.ast_init();
         let ast = parser.parse("42").unwrap();
 
         assert_eq!(ast.len(), 2);

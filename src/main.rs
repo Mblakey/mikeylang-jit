@@ -46,10 +46,12 @@ fn print_ast(ast: &[ASTNode], root_id: usize) {
 
 
 fn main() {
-    let parser: Parser = Parser::new(); 
+    let mut parser: Parser = Parser::new(); 
+    parser.ast_init(); /* compilation mode */
+
     let input: &str  = concat!(
             "x = 32;\n",
-            "y = 24;\n",
+            "y = 24 + (2*2);\n",
             "z = x + y;\n",
             "z;\n"
         ); 
