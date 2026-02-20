@@ -24,7 +24,6 @@ fn print_ast(ast: &[ASTNode], root_id: usize) {
             format!("{}│   ", prefix)
         };
 
-        // recurse only for Expr
         if let ASTNodeKind::Expr(children) = kind {
             for (i, &child_id) in children.iter().enumerate() {
                 let last = i == children.len() - 1;
