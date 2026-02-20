@@ -7,4 +7,10 @@ edition = "2024"
 name="print-ast"
 path="src/print_ast.rs"
 
+
+[[bin]]
+name="mikeylang"
+path="src/mikeylang.rs"
+
+
 [dependencies]

@@ -162,7 +162,7 @@ impl ParserError {
 }
 
 
-enum LexerState {
+pub enum LexerState {
     Variable,   
     Number,
     String,
